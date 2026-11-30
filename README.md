@@ -14,6 +14,10 @@ All data is **simulated demonstration data**, clearly labelled throughout the UI
 - `apps/web/` — Next.js 14 (App Router) + TypeScript + Tailwind + Recharts
   frontend, English/Arabic (RTL) via next-intl.
 
+## Quick start (Windows)
+
+Double-click `start-local.bat` (or run `.\start-local.ps1`). First run creates the venv, installs dependencies and seeds a local SQLite database; seed data is refreshed automatically when older than 5 days (`-Reseed` forces it). Opens http://localhost:3000/en/dashboard, API docs at http://localhost:8000/docs. Close the two EMISSIQ windows to stop.
+
 ## Run it
 
 **Backend** (Python 3.11+):

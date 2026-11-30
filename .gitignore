@@ -26,3 +26,5 @@ Thumbs.db
 # large source assets not needed at runtime
 *.pptx
 apps/web/tsconfig.tsbuildinfo
+
+services/api/.seeded
