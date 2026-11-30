@@ -1,21 +1,29 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useDemo } from "./DemoProvider";
-import { DEMO_STAGES } from "@/lib/demoStages";
+import { Assistant } from "./Assistant";
+import { DEMO_STAGES, DEMO_STAGES_AR } from "@/lib/demoStages";
+import { useTwin } from "@/lib/twin/store";
+import { useGo } from "@/lib/twin/nav";
+import { hm } from "@/lib/twin/model";
 
-const NAV_ITEMS = [
-  { key: "dashboard", href: "/dashboard", icon: "▤" },
-  { key: "liveMonitoring", href: "/live-monitoring", icon: "◎" },
-  { key: "methaneEvents", href: "/events", icon: "⚠" },
-  { key: "priorityCenter", href: "/priority-center", icon: "★" },
-  { key: "analytics", href: "/analytics", icon: "▲" },
-  { key: "workOrders", href: "/work-orders", icon: "▣" },
-  { key: "facilities", href: "/facilities", icon: "⛯" },
-  { key: "dataSources", href: "/data-sources", icon: "⇄" },
-] as const;
+const NAV: { key: string; href: string; icon: string; group?: string }[] = [
+  { key: "dashboard", href: "/dashboard", icon: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z", group: "OPERATIONS" },
+  { key: "liveMonitoring", href: "/live-monitoring", icon: "M12 12m-3 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" },
+  { key: "releaseTimeline", href: "/release-timeline", icon: "M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18" },
+  { key: "aiInvestigator", href: "/ai-investigator", icon: "M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" },
+  { key: "methaneEvents", href: "/events", icon: "M12 3L2 20h20zM12 10v4M12 17v.5" },
+  { key: "priorityCenter", href: "/priority-center", icon: "M12 3l2.7 5.5 6 .9-4.4 4.2 1 6-5.3-2.8-5.4 2.8 1-6L3.3 9.4l6-.9z" },
+  { key: "analytics", href: "/analytics", icon: "M4 20h16M6 16l4-6 4 3 5-8", group: "INSIGHTS" },
+  { key: "esgReport", href: "/esg-report", icon: "M12 22c5-3 8-7 8-12V5l-8-3-8 3v5c0 5 3 9 8 12zM9 12l2 2 4-4" },
+  { key: "workOrders", href: "/work-orders", icon: "M9 3h6v3H9zM5 5h14v16H5zM9 12l2 2 4-4", group: "MANAGE" },
+  { key: "facilities", href: "/facilities", icon: "M3 21V9l6-4v4l6-4v4l6-4v16zM7 17h2M12 17h2M17 17h2" },
+  { key: "dataSources", href: "/data-sources", icon: "M4 7h16M4 7l3-3M4 7l3 3M20 17H4M20 17l-3-3M20 17l-3 3" },
+];
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const t = useTranslations();
@@ -23,159 +31,101 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const demo = useDemo();
+  const { twin: T, events, act } = useTwin();
+  const go = useGo();
+  const [bell, setBell] = useState(false);
+  const [ring, setRing] = useState(false);
+  const [toasts, setToasts] = useState<{ id: number; msg: string; cr: boolean }[]>([]);
 
-  const strippedPath = pathname.replace(`/${locale}`, "") || "/dashboard";
+  useEffect(() => {
+    let n = 0;
+    const onToast = (e: Event) => {
+      const { msg, cr } = (e as CustomEvent).detail;
+      const id = ++n;
+      setToasts((x) => [...x.slice(-3), { id, msg, cr }]);
+      setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), 5000);
+    };
+    const onRing = () => { setRing(false); requestAnimationFrame(() => setRing(true)); };
+    const onBell = () => { setBell(true); act.markRead(); };
+    window.addEventListener("emissiq:toast", onToast);
+    window.addEventListener("emissiq:ring", onRing);
+    window.addEventListener("emissiq:bell", onBell);
+    const away = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".bellp,.bell,[data-allalerts]")) setBell(false); };
+    document.addEventListener("click", away);
+    return () => { window.removeEventListener("emissiq:toast", onToast); window.removeEventListener("emissiq:ring", onRing); window.removeEventListener("emissiq:bell", onBell); document.removeEventListener("click", away); };
+  }, [act]);
 
-  function switchLocale(next: string) {
-    const rest = pathname.replace(`/${locale}`, "");
-    router.push(`/${next}${rest || "/dashboard"}`);
-  }
-
+  const stripped = pathname.replace(`/${locale}`, "") || "/dashboard";
+  const active = events.filter((e) => e.status !== "Closed").length;
   const stageIdx = demo.currentStageKey ? DEMO_STAGES.findIndex((s) => s.key === demo.currentStageKey) : -1;
+  const switchLocale = (next: string) => router.push(`/${next}${pathname.replace(`/${locale}`, "") || "/dashboard"}`);
+  const streaming = demo.connected;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header
-        className="flex items-center justify-between px-7"
-        style={{ background: "var(--green)", height: 72 }}
-      >
-        <Link href={`/${locale}/dashboard`} className="flex items-center gap-2.5">
-          <div
-            className="flex items-center justify-center"
-            style={{ width: 42, height: 42, borderRadius: 11, background: "var(--cream)", padding: 5 }}
-          >
-            <img src="/logo-mark.png" alt="" style={{ height: "100%", width: "auto", display: "block" }} />
-          </div>
-          <div className="flex flex-col" style={{ lineHeight: 1.05 }}>
-            <span style={{ color: "#fff", fontWeight: 700, fontSize: 19, letterSpacing: 2.5 }}>
-              {t("brand.name")}
-            </span>
-            <span style={{ color: "var(--text-onGreen-muted)", fontSize: 9.5, letterSpacing: 1.6, textTransform: "uppercase" }}>
-              {t("brand.tagline")}
-            </span>
-          </div>
-        </Link>
-
-        <div className="flex items-center gap-4">
-          <span className="demo-pill">
-            <span className="dot" />
-            {t("demo.badge")}
-          </span>
-          <button
-            className="btn-primary"
-            style={{ background: demo.running ? "var(--grey)" : "var(--peach)", color: "var(--umber)" }}
-            disabled={demo.running}
-            onClick={() => demo.runDemo()}
-          >
-            {demo.running ? t("demo.running") : t("demo.run")}
-          </button>
-          <button
-            className="rounded-full text-xs font-semibold px-3 py-1.5"
-            style={{ color: "var(--text-onGreen-muted)", border: "1px solid rgba(255,255,255,0.2)" }}
-            onClick={() => demo.resetDemo()}
-          >
-            {t("demo.reset")}
-          </button>
-          <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-onGreen-muted)" }}>
-            <button
-              onClick={() => switchLocale("en")}
-              style={{ fontWeight: locale === "en" ? 700 : 500, color: locale === "en" ? "#fff" : undefined }}
-            >
-              EN
+    <div>
+      <header className="hdr">
+        <div className="hrow">
+          <Link className="logo" href={`/${locale}/dashboard`}>
+            <span className="mk"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 2c3 4 7 7 7 12a7 7 0 0 1-14 0c0-3 2-5 3-6 0 3 2 4 3 4-1-4 0-7 1-10z" fill="#e8f2ec" /><path d="M12 13c1.5 1.5 3 2.5 3 4.5a3 3 0 0 1-6 0c0-1.5 1.5-3 3-4.5z" fill="#4caf7d" /></svg></span>
+            <span><b>{t("brand.name")}</b><small>{t("brand.tagline")}</small></span>
+          </Link>
+          <div className="hr">
+            <button className={`bell ${ring ? "ring" : ""}`} aria-label="Alerts" onClick={(e) => { e.stopPropagation(); setBell((v) => !v); act.markRead(); }}>
+              <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0" /></svg>
+              <span>{T.unread > 0 ? (T.unread > 99 ? "99+" : T.unread) : ""}</span>
             </button>
-            <span>/</span>
-            <button
-              onClick={() => switchLocale("ar")}
-              style={{ fontWeight: locale === "ar" ? 700 : 500, color: locale === "ar" ? "#fff" : undefined }}
-            >
-              عربي
+            <div className={`bellp ${bell ? "on" : ""}`}>
+              <h4>Alerts <a href="#" data-allalerts onClick={(e) => { e.preventDefault(); act.markRead(); }} style={{ fontWeight: 600, color: "var(--gr2)" }}>Mark all read</a></h4>
+              {T.alerts.slice(0, 30).map((a) => (
+                <div className="fe" key={a.id} onClick={() => { setBell(false); go.alertRef(a.ref); }}>
+                  <i className={{ crit: "c", warn: "w", info: "i", ok: "o" }[a.sev]} /><span>{a.msg}</span><time>{hm(a.t)}</time>
+                </div>
+              ))}
+              {!T.alerts.length && <div className="empty">No alerts</div>}
+            </div>
+            <span className={`pill ${streaming ? "live" : "off"}`} title={streaming ? "WebSocket connected" : "Live stream offline: using the local plume model"}><i />{streaming ? "LIVE" : "OFFLINE"}</span>
+            <span className="pill sim"><i /><span>{t("demo.badge")}</span></span>
+            <button className="btn pe" onClick={() => demo.runDemo()} disabled={demo.running}>
+              <svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" /></svg><span>{demo.running ? t("demo.running") : t("demo.run")}</span>
             </button>
+            <button className="btn" onClick={() => demo.resetDemo()}>{t("demo.reset")}</button>
+            <div className="lang"><button className={locale === "en" ? "on" : ""} onClick={() => switchLocale("en")}>EN</button>/<button className={locale === "ar" ? "on" : ""} onClick={() => switchLocale("ar")}>عربي</button></div>
           </div>
         </div>
-      </header>
-
-      {demo.currentStageLabel && (
-        <div
-          className="flex items-center gap-3 px-7 py-2 text-xs overflow-x-auto"
-          style={{ background: "var(--green-light)", color: "var(--text-onGreen-muted)" }}
-        >
-          <span style={{ color: "#fff", fontWeight: 700, flexShrink: 0 }}>{t("demo.stageLabel")}:</span>
+        <div className="stg">
+          <b>{t("demo.stageLabel")}:</b>
           {DEMO_STAGES.map((s, i) => (
-            <span
-              key={s.key}
-              className="flex items-center gap-1.5 flex-shrink-0"
-              style={{ color: i <= stageIdx ? "var(--peach)" : "var(--text-onGreen-muted)", fontWeight: i === stageIdx ? 700 : 500 }}
-            >
-              <span
-                className="inline-block rounded-full"
-                style={{ width: 6, height: 6, background: i <= stageIdx ? "var(--peach)" : "rgba(255,255,255,0.25)" }}
-              />
-              {s.label}
-              {i < DEMO_STAGES.length - 1 && <span style={{ opacity: 0.3 }}>→</span>}
-            </span>
+            <span key={s.key} className={i < stageIdx ? "done" : i === stageIdx ? (demo.running ? "cur" : "done") : ""}>{locale === "ar" ? DEMO_STAGES_AR[s.key] : s.label}{i < DEMO_STAGES.length - 1 ? <em style={{ marginInlineStart: 6 }}>→</em> : null}</span>
           ))}
         </div>
-      )}
-
-      <div className="flex flex-1" style={{ minHeight: "calc(100vh - 72px)" }}>
-        <aside
-          className="sidebar flex-shrink-0 flex flex-col"
-          style={{ width: 250, background: "var(--green)", padding: "22px 14px" }}
-        >
-          <nav className="flex flex-col gap-0.5">
-            {NAV_ITEMS.map((item) => {
-              const active = strippedPath.startsWith(item.href);
+      </header>
+      <div className="app">
+        <aside className="side">
+          <nav className="nav">
+            {NAV.map((n) => {
+              const on = stripped.startsWith(n.href);
               return (
-                <Link
-                  key={item.key}
-                  href={`/${locale}${item.href}`}
-                  className={`sidebar-nav-item ${active ? "active" : ""}`}
-                >
-                  <span style={{ width: 18, textAlign: "center" }}>{item.icon}</span>
-                  {t(`nav.${item.key}`)}
-                </Link>
+                <div key={n.key}>
+                  {n.group && <div className="ng">{n.group}</div>}
+                  <Link href={`/${locale}${n.href}`} className={on ? "on" : ""}>
+                    <svg viewBox="0 0 24 24"><path d={n.icon} /></svg>{t(`nav.${n.key}`)}
+                    {n.key === "methaneEvents" && <span className="bd">{active}</span>}
+                  </Link>
+                </div>
               );
             })}
           </nav>
-
-          <div className="mt-auto rounded-2xl overflow-hidden" style={{ background: "var(--green-light)" }}>
-            <div
-              className="flex items-center justify-center"
-              style={{ height: 96, background: "var(--cream)" }}
-            >
-              <img src="/logo-mark.png" alt="" style={{ height: 72, width: "auto" }} />
-            </div>
-            <div className="p-4">
-              <div style={{ color: "#fff", fontWeight: 700, fontSize: 14, marginBottom: 4 }}>
-                {t("brand.name")}
-              </div>
-              <div style={{ color: "var(--text-onGreen-muted)", fontSize: 11.5, lineHeight: 1.5, marginBottom: 12 }}>
-                {t("footer.tagline")}
-              </div>
-              <div className="flex items-center gap-2">
-                <div
-                  className="rounded-sm overflow-hidden flex"
-                  style={{ width: 22, height: 15, boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.15)" }}
-                >
-                  <div style={{ width: 8, background: "#DA291C" }} />
-                  <div className="flex-1 flex flex-col">
-                    <span style={{ flex: 1, background: "#fff" }} />
-                    <span style={{ flex: 1, background: "#DA291C" }} />
-                    <span style={{ flex: 1, background: "#1D4533" }} />
-                  </div>
-                </div>
-                <span style={{ color: "var(--text-onGreen-muted)", fontSize: 10, letterSpacing: 1 }}>
-                  {t("footer.vision")}
-                </span>
-              </div>
+          <div className="vcard">
+            <div className="t"><svg width="40" height="48" viewBox="0 0 24 28"><path d="M12 1c3.5 5 8 8 8 14a8 8 0 0 1-16 0c0-3.5 2.4-6 3.5-7 0 3.5 2.3 4.7 3.5 4.7-1.2-4.7 0-8.2 1-11.7z" fill="#1f4b39" /><path d="M12 15c1.8 1.8 3.5 3 3.5 5.3a3.5 3.5 0 0 1-7 0c0-1.8 1.8-3.5 3.5-5.3z" fill="#7bc49c" /></svg></div>
+            <div className="b"><b>{t("brand.name")}</b><span>{t("footer.tagline")}</span>
+              <div className="fl"><svg width="18" height="12" viewBox="0 0 18 12"><rect width="18" height="4" fill="#fff" /><rect width="18" height="4" y="4" fill="#db161b" /><rect width="18" height="4" y="8" fill="#008000" /><rect width="5" height="12" fill="#db161b" /></svg>{t("footer.vision")}</div>
             </div>
           </div>
         </aside>
-
-        <main className="flex-1 min-w-0" style={{ padding: "30px 34px 50px" }}>
-          {children}
-        </main>
+        <main className="mn">{children}</main>
       </div>
+      <Assistant />
+      <div className="toasts">{toasts.map((x) => <div key={x.id} className={`toast ${x.cr ? "cr" : ""}`}>{x.msg}</div>)}</div>
     </div>
   );
 }

@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-11-30T20:10:53.670Z",
+        "reason": "Inter is the brand typeface in the user's reference prototype (EmissIQ_v3_advanced.html), which the user asked to match exactly"
+      }
+    ]
+  }
+}

@@ -1,150 +1,103 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { api, AnalyticsSummary, EventSummary } from "@/lib/api";
-import { fmtDuration, fmtNum, fmtOmr, fmtDateTime, severityBadgeClass, statusBadgeClass } from "@/lib/format";
-import { StatCard } from "@/components/StatCard";
-import { useDemo } from "@/components/DemoProvider";
-import { MiniSchematic } from "@/components/MiniSchematic";
+import { api, AnalyticsSummary, EventDetail, EventSummary } from "@/lib/api";
+import { useTwin } from "@/lib/twin/store";
+import { useGo } from "@/lib/twin/nav";
+import { AreaLine, Kpi, PageHead, SevTag, Spark, StatusTag } from "@/components/ui";
+import { Plan } from "@/components/twin/Plan";
+import { SENSOR_COLORS, SENSOR_STATUS_LABEL, dFull, dt, f, sensorStatus } from "@/lib/twin/model";
+
+const SEV = ["Critical", "High", "Medium", "Normal", "Low"];
+const locName = (e: EventSummary) => (e.equipment_name ? `${e.equipment_name}, ${e.facility_name}` : e.facility_name);
+
+interface Rel { episodes: { started_at: string; ended_at: string | null; mass_kg: number }[] }
 
 export default function DashboardPage() {
   const t = useTranslations();
   const locale = useLocale();
-  const demo = useDemo();
+  const go = useGo();
+  const { twin: T, events, tick } = useTwin();
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
-  const [events, setEvents] = useState<EventSummary[]>([]);
-  const [topEvent, setTopEvent] = useState<EventSummary | null>(null);
+  const [rel, setRel] = useState<Rel | null>(null);
+  const [top, setTop] = useState<EventDetail | null>(null);
 
+  const active = useMemo(() => events.filter((e) => e.status !== "Closed").sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || (b.peak_emission_rate_kg_h ?? 0) - (a.peak_emission_rate_kg_h ?? 0)), [events]);
+  const topId = active[0]?.id;
+  useEffect(() => { api.get<AnalyticsSummary>("/api/analytics/summary?days=90").then(setSummary).catch(() => {}); }, [events.length]);
+  useEffect(() => { const l = () => api.get<Rel>("/api/releases?days=1").then(setRel).catch(() => {}); l(); const i = setInterval(l, 30000); return () => clearInterval(i); }, []);
+  useEffect(() => { if (!topId) { setTop(null); return; } api.get<EventDetail>(`/api/events/${topId}`).then(setTop).catch(() => {}); }, [topId]);
+
+  // hourly methane (kg) over the last 24 h, bucketed from the stored release episodes
+  const hourly = useMemo(() => {
+    const now = Date.now(), b = Array(24).fill(0) as number[];
+    (rel?.episodes ?? []).forEach((e) => { const k = 23 - Math.floor((now - new Date(e.started_at).getTime()) / 36e5); if (k >= 0 && k < 24) b[k] += e.mass_kg; });
+    b[23] += Object.values(T.leaks).reduce((s, l) => s + l.cur, 0) / 3600 * 60; // live minute of release
+    return b;
+  }, [rel, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const detToday = hourly.reduce((s, v) => s + v, 0);
+  const tq = Object.values(T.leaks).reduce((s, l) => s + l.cur, 0);
+  // computed after mount: the server's clock must not decide the greeting
+  const [greet, setGreet] = useState(locale === "ar" ? "مرحباً، أحمد" : "Welcome, Ahmed");
   useEffect(() => {
-    api.get<AnalyticsSummary>("/api/analytics/summary?days=1").then(setSummary).catch(() => {});
-    api.get<EventSummary[]>("/api/events?limit=8").then((rows) => {
-      setEvents(rows);
-      const active = rows.find((e) => e.status !== "Closed" && (e.priority === "Critical" || e.priority === "High")) || rows[0] || null;
-      setTopEvent(active);
-    }).catch(() => {});
-  }, [demo.version]);
-
-  const activeCount = events.filter((e) => e.status !== "Closed").length;
+    const h = +dt(Date.now(), { hour: "numeric", hourCycle: "h23" });
+    setGreet(locale === "ar" ? (h < 12 ? "صباح الخير، أحمد" : "مساء الخير، أحمد") : `${h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"}, Ahmed`);
+  }, [locale]);
 
   return (
     <div>
-      <div className="flex items-start gap-3 mb-6">
-        <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, color: "var(--green)" }}>
-            {t("dashboard.greeting")}
-          </h1>
-          <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: 14.5 }}>
-            {t("dashboard.subtitle")}
-          </p>
-        </div>
+      <PageHead title={greet} sub={t("dashboard.subtitle")}><Link className="btn gr" href={`/${locale}/live-monitoring`}>Open live twin</Link></PageHead>
+      <div className="grid g4">
+        <Kpi l={t("dashboard.statMethaneDetected")} v={f(detToday, 1)} u="kg" d="Simulated demonstration data" sp={hourly} c="#c62828" />
+        <Kpi l={t("dashboard.statActiveEvents")} v={active.length} d={active.length ? "Requires attention" : "All clear"} cls={active.length ? "bad" : "good"} />
+        <Kpi l={t("dashboard.statGasValueLost")} v={f(detToday * T.price, 2)} u="OMR" d={`Now losing ${f(tq * T.price, 2)} OMR per hour`} />
+        <Kpi l={t("dashboard.statAvgResolution")} v={f(summary?.average_resolution_time_hours ?? 0, 1)} u="h" d={`${summary?.verified_repair_count ?? 0} repairs verified`} cls="good" />
       </div>
-
-      <div className="flex gap-4 mb-6 flex-wrap">
-        <StatCard
-          label={t("dashboard.statMethaneDetected")}
-          value={summary ? `${fmtNum(summary.methane_detected_kg, 2)} kg` : "…"}
-          caption={t("common.simulatedData")}
-          captionColor="var(--text-muted)"
-        />
-        <StatCard
-          label={t("dashboard.statActiveEvents")}
-          value={String(activeCount)}
-          caption={activeCount > 0 ? "Requires attention" : "All clear"}
-          captionColor={activeCount > 0 ? "var(--red)" : "var(--normal-green)"}
-        />
-        <StatCard
-          label={t("dashboard.statGasValueLost")}
-          value={summary ? fmtOmr(summary.financial_loss_detected_omr) : "…"}
-          caption={t("common.projection")}
-          captionColor="var(--text-muted)"
-        />
-        <StatCard
-          label={t("dashboard.statAvgResolution")}
-          value={summary ? `${fmtNum(summary.average_resolution_time_hours, 1)}h` : "…"}
-        />
-      </div>
-
-      <div className="flex gap-4 mb-6 items-stretch flex-wrap lg:flex-nowrap">
-        <div className="panel" style={{ flex: "0 0 34%", minWidth: 320 }}>
-          <div className="flex items-center justify-between mb-4">
-            <span className="panel-title">{t("dashboard.topPriority")}</span>
-          </div>
-          {topEvent ? (
-            <div className="rounded-xl p-4" style={{ background: "var(--red-bg)", border: "1px solid #F3CFCB" }}>
-              <div className="flex items-center justify-between mb-3">
-                <span className={`badge ${severityBadgeClass(topEvent.severity)}`}>{topEvent.severity}</span>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{fmtDateTime(topEvent.started_at, locale)}</span>
+      <div className="grid" style={{ gridTemplateColumns: "minmax(0,.85fr) minmax(0,1.15fr)", marginTop: 16 }}>
+        <div className="card">
+          <h3>{t("dashboard.topPriority")}</h3>
+          {active[0] ? (
+            <div className="prio">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><SevTag s={active[0].severity} /><span className="muted" style={{ fontSize: 11.5 }}>{dFull(active[0].started_at)}</span></div>
+              <div style={{ fontSize: 20, fontWeight: 800, marginTop: 10 }}>{active[0].id}</div>
+              <div className="muted" style={{ fontSize: 12.5 }}>{locName(active[0])}</div>
+              <div className="row2">
+                <div><small>Peak rate</small><b className="num">{f(active[0].peak_emission_rate_kg_h, 1)} kg/h</b></div>
+                <div><small>Gas value lost</small><b className="num">{f(active[0].gas_value_lost_omr, 2)} OMR</b></div>
+                <div><small>Priority score</small><b className="num">{top?.priority_score != null ? Math.round(top.priority_score * 100) : "—"}</b></div>
+                <div><small>Attribution confidence</small><b className="num">{active[0].attribution_confidence != null ? Math.round(active[0].attribution_confidence * 100) : "—"}%</b></div>
               </div>
-              <div style={{ fontSize: 19, fontWeight: 700, color: "var(--text-dark)" }}>{topEvent.id}</div>
-              <div className="flex items-center gap-1 mb-4" style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                {topEvent.equipment_name}, {topEvent.facility_name}
-              </div>
-              <div className="flex gap-2.5 bg-white rounded-lg p-3.5 mb-4">
-                <div className="flex-1">
-                  <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Peak rate</div>
-                  <div style={{ fontSize: 17, fontWeight: 700 }}>{fmtNum(topEvent.peak_emission_rate_kg_h, 1)} kg/h</div>
-                </div>
-                <div className="flex-1">
-                  <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Gas value lost</div>
-                  <div style={{ fontSize: 17, fontWeight: 700 }}>{fmtOmr(topEvent.gas_value_lost_omr)}</div>
-                </div>
-              </div>
-              <Link href={`/${locale}/events/${topEvent.id}`} className="btn-danger" style={{ width: "100%", justifyContent: "center" }}>
-                {t("common.takeAction")}
-              </Link>
+              <button className="btn red" style={{ width: "100%" }} onClick={() => go.openEvent(active[0].id)}>{t("common.takeAction")}</button>
             </div>
-          ) : (
-            <div style={{ color: "var(--text-muted)", fontSize: 13.5 }}>No active priority events.</div>
-          )}
+          ) : <div className="empty">No active events. All sources are within normal range.</div>}
         </div>
-
-        <div className="panel flex-1" style={{ minWidth: 0 }}>
-          <div className="flex items-center justify-between mb-4">
-            <span className="panel-title">{t("dashboard.liveMonitoring")}</span>
-            <Link href={`/${locale}/live-monitoring`} style={{ fontSize: 13, fontWeight: 600, color: "var(--green)" }}>
-              {t("common.viewDetails")} →
-            </Link>
-          </div>
-          <MiniSchematic />
+        <div className="card">
+          <h3><span>{t("dashboard.liveMonitoring")}</span><span className="r"><Link href={`/${locale}/live-monitoring`}>View details →</Link></span></h3>
+          <div className="mini"><span className="wchip">Wind <b className="num">{f(T.wind.spd, 1)} m/s @ {Math.round(T.wind.dir)}°</b></span><Plan mini onEq={(tag) => go.openLive(tag)} /></div>
         </div>
       </div>
-
-      <div className="table-panel panel" style={{ paddingBottom: 8 }}>
-        <div className="flex items-center justify-between mb-4">
-          <span className="panel-title">{t("dashboard.recentEvents")}</span>
-          <Link href={`/${locale}/events`} style={{ fontSize: 13, fontWeight: 600, color: "var(--green)" }}>
-            {t("common.viewDetails")} →
-          </Link>
+      <div className="grid g2" style={{ marginTop: 16 }}>
+        <div className="card"><h3>Methane released, last 24 hours<span className="r">kg per hour</span></h3>
+          <AreaLine id="dtr" data={hourly} labels={hourly.map((_, i) => dt(Date.now() - (23 - i) * 36e5, { hour: "numeric" }))} color="#c62828" fmt={(v) => f(v, 1)} /></div>
+        <div className="card"><h3>Sensor network<span className="r">{T.sensors.filter((s) => s.on).length}/6 online</span></h3>
+          <div className="grid" style={{ gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 10 }}>
+            {T.sensors.map((s) => { const st = sensorStatus(s.on, s.v); return (
+              <div key={s.tag} style={{ background: "#f7f1ea", borderRadius: 10, padding: 10, cursor: "pointer" }} onClick={() => go.openLive(undefined, s.tag)}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}><span className={`dot d-${st}`} />{s.tag}<span className="muted" style={{ marginInlineStart: "auto", fontWeight: 500 }}>{SENSOR_STATUS_LABEL[st]}</span></div>
+                <div className="num" style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{s.on ? f(s.v, 1) : "—"}<small className="muted" style={{ fontSize: 11 }}> ppm</small></div>
+                <div style={{ height: 22 }}><Spark d={s.h} c={SENSOR_COLORS[st]} h={22} /></div>
+              </div>); })}
+          </div>
         </div>
-        <table>
-          <thead>
-            <tr>
-              <th>{t("events.columnId")}</th>
-              <th>{t("events.columnLocation")}</th>
-              <th>{t("events.columnAmount")}</th>
-              <th>{t("events.columnSeverity")}</th>
-              <th>{t("events.columnStatus")}</th>
-              <th>{t("events.columnDetected")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.map((e) => (
-              <tr key={e.id} className="clickable" onClick={() => (window.location.href = `/${locale}/events/${e.id}`)}>
-                <td className="cell-strong" style={{ fontWeight: 700 }}>{e.id}</td>
-                <td>{e.equipment_name ? `${e.equipment_name}, ${e.facility_name}` : e.facility_name}</td>
-                <td>{fmtNum(e.peak_emission_rate_kg_h, 1)} kg/hr</td>
-                <td><span className={`badge ${severityBadgeClass(e.severity)}`}>{e.severity}</span></td>
-                <td><span className={`badge ${statusBadgeClass(e.status)}`}>{e.status}</span></td>
-                <td>{fmtDateTime(e.started_at, locale)}</td>
-              </tr>
-            ))}
-            {events.length === 0 && (
-              <tr><td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)", padding: 24 }}>{t("common.loading")}</td></tr>
-            )}
-          </tbody>
-        </table>
+      </div>
+      <div className="card" style={{ marginTop: 16 }}>
+        <h3><span>{t("dashboard.recentEvents")}</span><span className="r"><Link href={`/${locale}/events`}>View details →</Link></span></h3>
+        <div className="scroll"><table><thead><tr><th>Event ID</th><th>Location</th><th className="n">Emission Rate</th><th>Severity</th><th>Status</th><th className="hide-s">Detected</th></tr></thead>
+          <tbody>{events.slice(0, 8).map((e) => (
+            <tr key={e.id} className="clk" onClick={() => go.openEvent(e.id)}><td className="mono">{e.id}</td><td>{locName(e)}</td><td className="n num">{f(e.peak_emission_rate_kg_h, 1)} kg/hr</td><td><SevTag s={e.severity} /></td><td><StatusTag s={e.status} /></td><td className="hide-s muted num">{dFull(e.started_at)}</td></tr>))}
+            {!events.length && <tr><td colSpan={6} className="empty">No events yet. Is the API running?</td></tr>}</tbody></table></div>
       </div>
     </div>
   );

@@ -1,55 +1,58 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api, DataSource } from "@/lib/api";
-import { fmtDateTime } from "@/lib/format";
 import { useDemo } from "@/components/DemoProvider";
+import { useTwin, toast } from "@/lib/twin/store";
+import { PageHead, Spark } from "@/components/ui";
+import { dFull, hms } from "@/lib/twin/model";
 
-const STATUS_COLOR: Record<string, string> = { Connected: "badge-normal", Degraded: "badge-medium", Disconnected: "badge-grey" };
+const STATUS: Record<string, string> = { Connected: "t-Normal", Degraded: "t-Medium", Disconnected: "s-Closed" };
 
+/** Connector health from the API, with the live WebSocket and twin sensors shown
+ *  alongside so you can see the stream, not just a status label. */
 export default function DataSourcesPage() {
   const t = useTranslations();
   const demo = useDemo();
-  const [sources, setSources] = useState<DataSource[]>([]);
-
-  useEffect(() => {
-    api.get<DataSource[]>("/api/datasources").then(setSources);
-  }, [demo.version]);
+  const { twin: T } = useTwin();
+  const [src, setSrc] = useState<DataSource[]>([]);
+  const [paused, setPaused] = useState<Record<string, boolean>>({});
+  const hist = useRef<Record<string, number[]>>({});
+  useEffect(() => { api.get<DataSource[]>("/api/datasources").then(setSrc).catch(() => {}); const i = setInterval(() => api.get<DataSource[]>("/api/datasources").then(setSrc).catch(() => {}), 10000); return () => clearInterval(i); }, [demo.version]);
+  src.forEach((s) => { const h = (hist.current[s.id] ||= []); h.push((s.latency_s ?? 1) + Math.random() * 0.2); if (h.length > 30) h.shift(); });
+  const sensorsOnline = T.sensors.filter((s) => s.on).length;
 
   return (
     <div>
-      <div className="page-header mb-6">
-        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: "var(--green)" }}>{t("dataSources.title")}</h1>
-        <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: 14 }}>{t("dataSources.subtitle")}</p>
+      <PageHead title={t("dataSources.title")} sub={t("dataSources.subtitle")} />
+      <div className="card" style={{ marginBottom: 12 }}>
+        <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+          <b>Live stream</b>
+          <span className={`tag ${demo.connected ? "t-Normal" : "s-Closed"}`}>{demo.connected ? "WebSocket connected" : "WebSocket offline"}</span>
+          <span className="muted" style={{ fontSize: 12.5 }}>{demo.lastTick ? `Last frame ${hms(demo.lastTick.ts)} · ${demo.lastTick.run_phase}` : "No frame yet: frames stream while a demo run is active"}</span>
+          <span className="muted" style={{ fontSize: 12.5, marginInlineStart: "auto" }}>{sensorsOnline}/6 twin sensors online</span>
+        </div>
       </div>
-
-      <div className="flex flex-col gap-3">
-        {sources.map((s) => (
-          <div key={s.id} className="panel flex items-center gap-5 flex-wrap">
-            <div style={{ flex: "1 1 220px" }}>
-              <div className="flex items-center gap-2 mb-1">
-                <span style={{ fontSize: 14.5, fontWeight: 700 }}>{s.name}</span>
-                <span className={`badge ${STATUS_COLOR[s.status] || "badge-grey"}`}>{s.status}</span>
+      <div className="grid" style={{ gap: 12 }}>
+        {src.map((s) => {
+          const off = paused[s.id] || s.status === "Disconnected";
+          return (
+            <div key={s.id} className="card ds">
+              <div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><b>{s.name}</b><span className={`tag ${off ? STATUS.Disconnected : STATUS[s.status] || "s-Closed"}`}>{off ? "Paused" : s.status}</span></div>
+                <small>{s.note || s.type}</small><span className="simt" style={{ marginTop: 6 }}>{s.label || "DEMO CONNECTOR — SIMULATED"}</span>
               </div>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{s.type}</div>
-              <div className="tag-simulated mt-1.5">{s.label}</div>
+              <div><small>{t("dataSources.lastPacket")}</small><b className="num" style={{ fontSize: 12.5 }}>{s.last_packet ? dFull(s.last_packet) : s.last_sync ? dFull(s.last_sync) : "—"}</b></div>
+              <div><small>{t("dataSources.latency")}</small><b className="num">{s.latency_s != null ? `${s.latency_s.toFixed(0)}s` : "—"}</b></div>
+              <div><small>{t("dataSources.dataQuality")}</small><b className="num">{Math.round((s.data_quality || 0) * 100)}%</b></div>
+              <div style={{ height: 28 }}><Spark d={hist.current[s.id] ?? []} h={28} /></div>
+              <div><button className="btn sm" onClick={() => { setPaused((p) => ({ ...p, [s.id]: !p[s.id] })); toast(paused[s.id] ? `${s.name} resumed` : `${s.name} paused in this view`); }}>{paused[s.id] ? "Resume view" : "Pause view"}</button></div>
             </div>
-            <Stat label={t("dataSources.lastPacket")} value={fmtDateTime(s.last_packet)} />
-            <Stat label={t("dataSources.latency")} value={s.latency_s !== null && s.latency_s !== undefined ? `${s.latency_s.toFixed(0)}s` : "—"} />
-            <Stat label={t("dataSources.dataQuality")} value={`${Math.round((s.data_quality || 0) * 100)}%`} />
-          </div>
-        ))}
+          );
+        })}
+        {!src.length && <div className="card empty">No data sources reported by the API.</div>}
       </div>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div style={{ minWidth: 100 }}>
-      <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{label}</div>
-      <div style={{ fontSize: 13.5, fontWeight: 600 }}>{value}</div>
     </div>
   );
 }

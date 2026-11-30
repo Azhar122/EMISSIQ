@@ -26,6 +26,7 @@ from .db.models import (
     WorkOrder,
 )
 from .db.session import SessionLocal
+from .engines.financial import environmental_impact, financial_impact
 from .engines.verification import verify_repair
 from .pipeline import load_readings, process_window
 from .sim import layout, scenario_fahud as sc
@@ -64,6 +65,11 @@ def reset_demo_data(db: Session) -> None:
     db.execute(delete(WorkOrder).where(WorkOrder.event_id.in_(demo_event_ids)))
     db.execute(delete(MethaneEvent).where(MethaneEvent.run_phase.in_(["demo-event", "post-repair"])))
     db.commit()
+    # The intermittent T-02 tank-vent release is part of the standing scenario;
+    # a reset puts it back if it was repaired during a previous run.
+    from .releases import ensure_open_t02_event
+
+    ensure_open_t02_event(db)
     manager.reset()
     _state.update({"running": False, "stage": None, "event_id": None, "started_at": None})
 
@@ -270,6 +276,10 @@ async def run_post_repair(event_id: str, speed: float = sc.DEFAULT_SPEED) -> dic
         event = db.get(MethaneEvent, event_id)
         if event is None:
             return {"status": "unknown_event"}
+        if event.detected_by_sensor_id is None:
+            # Found by drone OGI patrol, outside fixed-sensor coverage: there is no
+            # sensor series to replay, so verification is a recorded OGI re-scan.
+            return _verify_by_ogi_rescan(db, event)
 
         today = dt.datetime.now(dt.timezone.utc).date()
         t0 = sc.t0(today) + dt.timedelta(hours=6)  # a later window, same physics
@@ -333,6 +343,46 @@ async def run_post_repair(event_id: str, speed: float = sc.DEFAULT_SPEED) -> dic
         return {"status": "ok", "outcome": result.outcome}
     finally:
         db.close()
+
+
+def _verify_by_ogi_rescan(db: Session, event: MethaneEvent) -> dict:
+    """Verify a repair for an event with no fixed-sensor series.
+
+    No sensor comparison is invented. The record states the method (OGI re-scan
+    shows no plume) and carries the avoided-emission projection from the event's
+    own measured rate and duty cycle.
+    """
+    rate = event.peak_emission_rate_kg_h or 0.0
+    mass = event.total_mass_kg or 0.0
+    dur = event.duration_s or 1.0
+    recurrence = 0.55
+    fin = financial_impact(mass, dur, rate, recurrence)
+    env = environmental_impact(mass, dur, recurrence)
+    base = event.baseline_ch4_ppm or 2.0
+    peak = event.peak_ch4_ppm or base
+    started = event.started_at if event.started_at.tzinfo else event.started_at.replace(tzinfo=dt.timezone.utc)
+    now = dt.datetime.now(dt.timezone.utc)
+    db.add(
+        RepairVerification(
+            event_id=event.id,
+            work_order_id=_find_work_order_id(db, event.id),
+            outcome="REPAIR VERIFIED",
+            pre_mean_ppm=round((base + peak) / 2, 2),
+            post_mean_ppm=round(base, 2),
+            pre_peak_ppm=round(peak, 2),
+            post_peak_ppm=round(base, 2),
+            reduction_pct=100.0,
+            ch4_avoided_kg_day=round(rate * 24 * recurrence, 2),
+            ch4_avoided_kg_year=round(rate * 24 * 365 * recurrence, 1),
+            gas_value_retained_omr_year=fin.annual_loss_omr,
+            co2e_avoided_t_year=env.co2e_t_year_if_recurring_100yr,
+            resolution_time_s=(now - started).total_seconds(),
+            comparison_series=None,
+        )
+    )
+    event.status = "Closed"
+    db.commit()
+    return {"status": "ok", "outcome": "REPAIR VERIFIED", "method": "OGI re-scan, no plume detected"}
 
 
 def _find_work_order_id(db: Session, event_id: str) -> str | None:

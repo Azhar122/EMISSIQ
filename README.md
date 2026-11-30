@@ -37,6 +37,38 @@ npm run dev
 
 Open http://localhost:3000/en/dashboard (or `/ar/dashboard`).
 
+## Console screens
+
+Dashboard · Live Monitoring (3D twin with plume, drone, OGI camera, inspect-anything,
+what-if release simulator, replay) · **Release Timeline** (intermittent-emitter
+tracking) · **AI Investigator** (per-equipment analysis) · Methane Events · Priority
+Center · Analytics (incl. per-source Pareto, hour-of-day, detection mix) · **ESG
+Report** (repairs, methane avoided, where to check next) · Work Orders (table +
+board) · Facilities · Data Sources. Plus a bell with a persistent alert feed and a
+global "Ask EmissIQ" assistant.
+
+The twin is driven by the backend: events, release history, WebSocket sensor/wind
+ticks and demo stages are authoritative; a Gaussian plume model fills in sensor
+values and plume geometry whenever the backend is not streaming. The release
+simulator is a local what-if tool and never writes backend records.
+
+## API additions
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/releases?days=&tag=` | release episodes + per-source pattern summary |
+| `GET /api/releases/analytics?days=` | daily-by-source, Pareto, pattern mix, hour of day, detection mix |
+| `GET /api/esg/report?period=ytd\|q4\|q3` | repairs, avoided methane, monthly series, where-to-check list |
+| `GET /api/alerts` | persistent alert feed derived from stored records |
+| `GET /api/economics` | gas value per kg and GWP, from backend settings |
+| `POST /api/investigate/equipment/{tag}` | equipment-level investigation (Groq/Ollama, else rule engine) |
+
+Release history is backfilled on startup if the `release_episodes` table is empty.
+Events found by drone OGI (no fixed-sensor series, e.g. T-02) are verified by a
+recorded OGI re-scan instead of a sensor replay.
+
+Backend tests: `cd services/api && pytest`.
+
 ## Demo
 
 Press **Run Demo Event** in the top bar. It resets to baseline and replays the

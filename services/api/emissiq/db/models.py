@@ -359,3 +359,30 @@ class Report(Base, SimulatedMixin):
     generated_by: Mapped[str] = mapped_column(String(96), default="EMISSIQ")
     # Immutable snapshot: the report must not change when the event does.
     snapshot: Mapped[dict] = mapped_column(JSON)
+
+
+# ---------------------------------------------------------------------------
+# Release episodes (intermittent-emitter tracking)
+# ---------------------------------------------------------------------------
+
+
+class ReleaseEpisode(Base, SimulatedMixin):
+    """One continuous stretch of methane release from one source.
+
+    Periodic surveys see a leak only if it happens to be open when the crew walks
+    past. Logging start, end, peak rate and mass for every episode is what lets
+    the platform show duty cycle, time-of-day patterns and the share of methane
+    that comes from intermittent sources.
+    """
+
+    __tablename__ = "release_episodes"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)  # REL-0001
+    facility_id: Mapped[str] = mapped_column(ForeignKey("facilities.id"), index=True)
+    equipment_id: Mapped[str | None] = mapped_column(ForeignKey("equipment.id"), nullable=True)
+    tag: Mapped[str] = mapped_column(String(32), index=True)
+    started_at: Mapped[dt.datetime] = mapped_column(UtcDateTime, index=True)
+    ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    peak_rate_kg_h: Mapped[float] = mapped_column(Float, default=0.0)
+    mass_kg: Mapped[float] = mapped_column(Float, default=0.0)
+    detected_by: Mapped[str] = mapped_column(String(96), default="")

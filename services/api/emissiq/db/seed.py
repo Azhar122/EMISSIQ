@@ -24,6 +24,7 @@ from .models import (
     Facility,
     MaintenanceRecord,
     MethaneEvent,
+    ReleaseEpisode,
     RepairVerification,
     Report,
     Sensor,
@@ -51,6 +52,7 @@ def _utc(y, m, d, hh=0, mm=0) -> dt.datetime:
 def wipe(db: Session) -> None:
     """Full reset, in dependency order."""
     for model in (
+        ReleaseEpisode,
         Report,
         RepairVerification,
         AIInvestigation,
@@ -303,6 +305,10 @@ def seed_all(today: dt.date | None = None) -> None:
         seed_assets(db)
         seed_maintenance(db, today)
         seed_history(db, today)
+        from ..releases import ensure_open_t02_event, ensure_release_history
+
+        ensure_release_history(db)
+        ensure_open_t02_event(db)
     finally:
         db.close()
 

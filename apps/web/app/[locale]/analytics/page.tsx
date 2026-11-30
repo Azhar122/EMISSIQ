@@ -2,114 +2,107 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import { api, AnalyticsSummary } from "@/lib/api";
-import { fmtNum, fmtOmr } from "@/lib/format";
 import { useDemo } from "@/components/DemoProvider";
+import { useGo } from "@/lib/twin/nav";
+import { useWidth, AreaLine, Bars, Donut, Kpi, PageHead } from "@/components/ui";
+import { SOURCE_ORDER, SRC_COLOR, dt, f } from "@/lib/twin/model";
 
-const SEVERITY_COLORS: Record<string, string> = {
-  Critical: "#C4453F", High: "#C97A2E", Medium: "#B08A2E", Normal: "#3B7A57",
-};
+interface RelAn {
+  days: number; episodes: number; total_mass_kg: number;
+  daily_by_source: { date: string; by_source: Record<string, number> }[];
+  pareto: { tag: string; mass_kg: number; share_pct: number; cum_pct: number }[]; sources_for_80_pct: number;
+  pattern_mix_kg: Record<string, number>; patterns: Record<string, string>; hour_of_day_kg: number[];
+  detection_mix: { method: string; count: number; share_pct: number }[];
+}
+const SEV_COL: Record<string, string> = { Critical: "#c62828", High: "#d9480f", Medium: "#b7791f", Normal: "#2e7d5b", Low: "#2e7d5b" };
+const MIX_COL: Record<string, string> = { Intermittent: "#e0a100", Episodic: "#e8590c", Continuous: "#c62828" };
+
+function StackBars({ days }: { days: RelAn["daily_by_source"] }) {
+  const { ref, w } = useWidth<HTMLDivElement>();
+  const H = 250;
+  let body: React.ReactNode = null;
+  if (w) {
+    const L = 36, T = 8, B = 22, iw = w - L - 6, ih = H - T - B, tot = days.map((d) => SOURCE_ORDER.reduce((s, r) => s + (d.by_source[r] || 0), 0));
+    const mx = Math.max(...tot) * 1.12 || 1, bw = iw / days.length;
+    body = (
+      <svg width={w} height={H}>
+        {[0, 1, 2, 3, 4].map((k) => { const y = T + ih - (ih * k) / 4; return <g key={k}><line x1={L} x2={w - 6} y1={y} y2={y} stroke="#efe7de" /><text x={L - 5} y={y + 4} fontSize="10" fill="#9aa59f" textAnchor="end">{f((mx * k) / 4, 0)}</text></g>; })}
+        {days.map((d, i) => { let y = T + ih; return <g key={d.date}>{SOURCE_ORDER.map((r) => { const h = ((d.by_source[r] || 0) / mx) * ih; if (h <= 0) return null; y -= h; return <rect key={r} x={L + i * bw + 1} y={y} width={Math.max(1, bw - 2)} height={h} fill={SRC_COLOR[r]}><title>{r} {f(d.by_source[r], 1)} kg</title></rect>; })}{i % (w < 500 ? 10 : 5) === 0 && <text x={L + i * bw + bw / 2} y={H - 6} fontSize="10" fill="#9aa59f" textAnchor="middle">{dt(d.date + "T12:00:00Z", { month: "short", day: "numeric" })}</text>}</g>; })}
+      </svg>
+    );
+  }
+  return <div ref={ref} style={{ height: H }}>{body}</div>;
+}
+
+function HourBars({ hours }: { hours: number[] }) {
+  const { ref, w } = useWidth<HTMLDivElement>();
+  const H = 200;
+  let body: React.ReactNode = null;
+  if (w) {
+    const L = 30, T = 8, B = 20, iw = w - L - 4, ih = H - T - B, mx = Math.max(...hours) * 1.1 || 1, bw = iw / 24;
+    body = (
+      <svg width={w} height={H}>
+        {hours.map((v, i) => { const h = (v / mx) * ih; return <g key={i}><rect x={L + i * bw + 1} y={T + ih - h} width={bw - 2} height={h} rx="2" fill={i >= 11 && i <= 17 ? "#e0a100" : "#c9b9a5"}><title>{i}:00 · {f(v, 1)} kg</title></rect>{i % 6 === 0 && <text x={L + i * bw + bw / 2} y={H - 5} fontSize="10" fill="#9aa59f" textAnchor="middle">{String(i).padStart(2, "0")}:00</text>}</g>; })}
+        <text x={L - 4} y={T + 8} fontSize="10" fill="#9aa59f" textAnchor="end">{f(mx / 1.1, 0)}</text>
+      </svg>
+    );
+  }
+  return <div ref={ref} style={{ height: H }}>{body}</div>;
+}
 
 export default function AnalyticsPage() {
   const t = useTranslations();
   const demo = useDemo();
-  const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
+  const go = useGo();
+  const [range, setRange] = useState(90);
+  const [s, setS] = useState<AnalyticsSummary | null>(null);
+  const [r, setR] = useState<RelAn | null>(null);
+  useEffect(() => { api.get<AnalyticsSummary>(`/api/analytics/summary?days=${range}`).then(setS).catch(() => {}); }, [range, demo.version]);
+  useEffect(() => { api.get<RelAn>("/api/releases/analytics?days=30").then(setR).catch(() => {}); }, [demo.version]);
 
-  useEffect(() => {
-    api.get<AnalyticsSummary>("/api/analytics/summary?days=90").then(setSummary);
-  }, [demo.version]);
-
-  if (!summary) return <div style={{ color: "var(--text-muted)" }}>{t("common.loading")}</div>;
-
-  const severityData = Object.entries(summary.events_by_severity).map(([name, value]) => ({ name, value }));
-
+  const daily = s?.daily_methane_detected_kg ?? [];
+  const sev = Object.entries(s?.events_by_severity ?? {});
+  const fac = s?.facility_comparison ?? [];
   return (
     <div>
-      <div className="page-header mb-6">
-        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: "var(--green)" }}>{t("analytics.title")}</h1>
-        <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: 14 }}>{t("analytics.subtitle")}</p>
+      <PageHead title={t("analytics.title")} sub={t("analytics.subtitle")}>
+        <div className="seg"><button className={range === 90 ? "on" : ""} onClick={() => setRange(90)}>90 days</button><button className={range === 30 ? "on" : ""} onClick={() => setRange(30)}>30 days</button></div>
+      </PageHead>
+      <div className="grid g4">
+        <Kpi l={t("analytics.methaneDetected")} v={f(s?.methane_detected_kg ?? 0, 2)} u="kg" d={`${range}-day total · ${s?.event_count ?? 0} events`} sp={daily.map((d) => d.methane_kg)} c="#2a6049" />
+        <Kpi l={t("analytics.methaneAvoided")} v={f(s?.methane_avoided_kg_year_projection ?? 0, 1)} u="kg" d="Projected per year from verified repairs" cls="good" />
+        <Kpi l={t("analytics.financialLoss")} v={f(s?.financial_loss_detected_omr ?? 0, 2)} u="OMR" d="Gas value of released methane" />
+        <Kpi l={t("analytics.valueRecovered")} v={f(s?.gas_value_recovered_omr_year_projection ?? 0, 2)} u="OMR" d="If repaired sources stayed sealed" cls="good" />
       </div>
-
-      <div className="flex gap-4 mb-5 flex-wrap">
-        <KpiCard label={t("analytics.methaneDetected")} value={`${fmtNum(summary.methane_detected_kg, 2)} kg`} />
-        <KpiCard label={t("analytics.methaneAvoided")} value={`${fmtNum(summary.methane_avoided_kg_year_projection, 1)} kg`} />
-        <KpiCard label={t("analytics.financialLoss")} value={fmtOmr(summary.financial_loss_detected_omr)} />
-        <KpiCard label={t("analytics.valueRecovered")} value={fmtOmr(summary.gas_value_recovered_omr_year_projection)} />
+      <div className="grid" style={{ gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr)", marginTop: 16 }}>
+        <div className="card"><h3>{t("analytics.dailyMethane")}</h3><AreaLine id="alin" height={260} data={daily.map((d) => d.methane_kg)} labels={daily.map((d) => dt(d.date + "T12:00:00Z", { month: "short", day: "numeric" }))} color="#1f4b39" marks={daily.map((d, i) => (d.methane_kg > 0 ? i : -1)).filter((i) => i >= 0)} /></div>
+        <div className="card"><h3>{t("analytics.bySeverity")}</h3><Donut parts={sev as [string, number][]} colors={SEV_COL} label={String(sev.reduce((a, b) => a + b[1], 0))} unit="events" /></div>
       </div>
-
-      <div className="grid gap-5 mb-5" style={{ gridTemplateColumns: "1.6fr 1fr" }}>
-        <div className="panel">
-          <h3 style={{ margin: "0 0 16px", fontSize: 15.5, fontWeight: 700 }}>{t("analytics.dailyMethane")}</h3>
-          <ResponsiveContainer width="100%" height={240}>
-            <LineChart data={summary.daily_methane_detected_kg}>
-              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="date" fontSize={10} stroke="var(--text-muted)" />
-              <YAxis fontSize={10} stroke="var(--text-muted)" />
-              <Tooltip contentStyle={{ fontSize: 12 }} />
-              <Line type="monotone" dataKey="methane_kg" stroke="var(--green)" strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="panel">
-          <h3 style={{ margin: "0 0 16px", fontSize: 15.5, fontWeight: 700 }}>{t("analytics.bySeverity")}</h3>
-          <ResponsiveContainer width="100%" height={200}>
-            <PieChart>
-              <Pie data={severityData} dataKey="value" nameKey="name" innerRadius={45} outerRadius={75}>
-                {severityData.map((d) => <Cell key={d.name} fill={SEVERITY_COLORS[d.name] || "#8C8C84"} />)}
-              </Pie>
-              <Tooltip contentStyle={{ fontSize: 12 }} />
-            </PieChart>
-          </ResponsiveContainer>
-          <div className="legend-inline flex flex-wrap gap-3 justify-center mt-2">
-            {severityData.map((d) => (
-              <span key={d.name} className="flex items-center gap-1.5" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                <i className="inline-block rounded-full" style={{ width: 9, height: 9, background: SEVERITY_COLORS[d.name] || "#8C8C84" }} />
-                {d.name} ({d.value})
-              </span>
-            ))}
-          </div>
-        </div>
+      <div className="grid g3" style={{ marginTop: 16 }}>
+        <div className="card"><h3>{t("analytics.byFacility")}<span className="r">kg</span></h3><Bars rows={fac.sort((a, b) => b.methane_kg - a.methane_kg).map((x) => ({ k: x.facility_name, v: x.methane_kg, right: f(x.methane_kg, 2) }))} color="var(--gr)" /></div>
+        <div className="card"><h3>{t("analytics.recurringEquipment")}</h3>
+          <div style={{ display: "grid", gap: 8 }}>{(s?.recurring_equipment ?? []).map((q) => (
+            <div key={q.tag} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f7f1ea", borderRadius: 9, padding: "9px 12px", fontSize: 12.5, cursor: "pointer" }} onClick={() => go.openLive(q.tag)}><span>{q.tag} — {q.name.replace(q.tag, "").trim()}</span><span className={`tag ${q.event_count > 2 ? "t-High" : "t-Medium"}`}>{q.event_count} events</span></div>))}</div></div>
+        <div className="card"><h3>Verified repairs</h3><div className="kpi"><div className="v num">{s?.verified_repair_count ?? 0}</div><div className="d good">Average resolution {f(s?.average_resolution_time_hours ?? 0, 1)} h</div></div><p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{s?.note}</p></div>
       </div>
-
-      <div className="grid gap-5" style={{ gridTemplateColumns: "1fr 1fr" }}>
-        <div className="panel">
-          <h3 style={{ margin: "0 0 16px", fontSize: 15.5, fontWeight: 700 }}>{t("analytics.byFacility")}</h3>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={summary.facility_comparison} layout="vertical">
-              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis type="number" fontSize={10} stroke="var(--text-muted)" />
-              <YAxis type="category" dataKey="facility_name" fontSize={10} stroke="var(--text-muted)" width={100} />
-              <Tooltip contentStyle={{ fontSize: 12 }} />
-              <Bar dataKey="methane_kg" fill="var(--green)" radius={[0, 4, 4, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="panel">
-          <h3 style={{ margin: "0 0 16px", fontSize: 15.5, fontWeight: 700 }}>{t("analytics.recurringEquipment")}</h3>
-          <div className="flex flex-col gap-2">
-            {summary.recurring_equipment.map((r) => (
-              <div key={r.tag} className="flex items-center justify-between rounded-lg px-3 py-2.5" style={{ background: "var(--cream)" }}>
-                <span style={{ fontSize: 13, fontWeight: 600 }}>{r.tag} — {r.name}</span>
-                <span className="badge badge-medium">{r.event_count} events</span>
-              </div>
-            ))}
-          </div>
-        </div>
+      <div className="grid g2" style={{ marginTop: 16 }}>
+        <div className="card"><h3>Daily methane by source, last 30 days<span className="r">kg/day, from release log</span></h3>
+          {r ? <StackBars days={r.daily_by_source} /> : <div className="empty">Loading…</div>}
+          <div className="lgd">{SOURCE_ORDER.map((x) => <span key={x}><i style={{ background: SRC_COLOR[x] }} />{x}</span>)}</div></div>
+        <div className="card"><h3>Which sources matter<span className="r">share of 30-day methane</span></h3>
+          {r && (<><div className="par muted" style={{ fontSize: 11 }}><span>Source</span><span>Methane</span><span style={{ textAlign: "end" }}>kg</span><span style={{ textAlign: "end" }}>cum.</span></div>
+            {r.pareto.map((p) => <div className="par" key={p.tag}><b>{p.tag}</b><div className="bar" style={{ height: 12 }}><i style={{ width: `${(p.mass_kg / r.pareto[0].mass_kg) * 100}%`, background: SRC_COLOR[p.tag] }} /></div><span className="num" style={{ textAlign: "end" }}>{f(p.mass_kg, 0)}</span><span className="num muted" style={{ textAlign: "end" }}>{f(p.cum_pct, 0)}%</span></div>)}
+            {r.pareto[0] && <p style={{ fontSize: 12.5, margin: "12px 0 0", background: "#f7f1ea", borderRadius: 10, padding: "10px 12px" }}><b>{r.sources_for_80_pct} source{r.sources_for_80_pct === 1 ? "" : "s"}</b> produce 80% of the methane. <b>{r.pareto[0].tag}</b> alone is {f(r.pareto[0].share_pct, 0)}%{r.patterns[r.pareto[0].tag] === "Intermittent" ? ", and it is intermittent: exactly the kind of source a quarterly survey misses" : ""}.</p>}</>)}</div>
       </div>
-
-      <p style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 16 }}>{summary.note}</p>
-    </div>
-  );
-}
-
-function KpiCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="panel flex-1" style={{ minWidth: 200 }}>
-      <div style={{ fontSize: 13, color: "var(--text-muted)", fontWeight: 500, marginBottom: 8 }}>{label}</div>
-      <div style={{ fontSize: 26, fontWeight: 700 }}>{value}</div>
+      <div className="grid g3" style={{ marginTop: 16 }}>
+        <div className="card"><h3>Release pattern mix<span className="r">kg, 30 days</span></h3>{r && <Donut parts={Object.entries(r.pattern_mix_kg)} colors={MIX_COL} label={f(r.total_mass_kg, 0)} unit="kg CH₄" />}</div>
+        <div className="card"><h3>When releases happen<span className="r">kg by hour of day</span></h3>{r && <HourBars hours={r.hour_of_day_kg} />}</div>
+        <div className="card"><h3>How releases were found<span className="r">share of releases</span></h3>
+          {r && <Bars rows={r.detection_mix.map((d) => ({ k: d.method, v: d.share_pct, right: `${d.count} · ${f(d.share_pct, 0)}%`, color: d.method.startsWith("Drone") ? "#5c7cad" : "var(--gr2)" }))} />}
+          <p className="muted" style={{ fontSize: 12, margin: "10px 0 0" }}>Drone patrols cover T-02 and KOD-01, which sit outside fixed-sensor range.</p></div>
+      </div>
+      <p className="foot">Annual projections assume observed release duty cycles recur; they are projections, not measurements. Source charts use the release log (simulated demonstration data).</p>
     </div>
   );
 }

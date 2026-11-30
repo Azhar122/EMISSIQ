@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { locales } from "@/i18n/config";
 import { DemoProvider } from "@/components/DemoProvider";
 import { Shell } from "@/components/Shell";
+import { TwinProvider } from "@/lib/twin/store";
 import "../globals.css";
 
 export const metadata: Metadata = {
@@ -31,10 +32,20 @@ export default async function LocaleLayout({
 
   return (
     <html lang={locale} dir={dir} data-theme="light">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
+          rel="stylesheet"
+        />
+      </head>
       <body>
         <NextIntlClientProvider messages={messages}>
           <DemoProvider>
-            <Shell>{children}</Shell>
+            <TwinProvider>
+              <Shell>{children}</Shell>
+            </TwinProvider>
           </DemoProvider>
         </NextIntlClientProvider>
       </body>

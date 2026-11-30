@@ -8,6 +8,9 @@
     "analytics": "Analytics",
     "workOrders": "Work Orders",
     "facilities": "Facilities",
+    "releaseTimeline": "Release Timeline",
+    "aiInvestigator": "AI Investigator",
+    "esgReport": "ESG Report",
     "dataSources": "Data Sources"
   },
   "footer": { "tagline": "Built for Oman's methane-management future", "vision": "VISION 2040" },
@@ -182,5 +185,8 @@
     "level2": "Recommend Action",
     "level3": "Draft Work Orders",
     "note": "EMISSIQ never operates plant equipment. It recommends and drafts only."
-  }
+  },
+  "releases": { "title": "Release Timeline", "subtitle": "When each source released methane, for how long and how much. Built to catch intermittent emitters that periodic surveys miss." },
+  "investigator": { "title": "AI Investigator", "subtitle": "Investigates a release like an analyst: reads sensors, wind, history and work orders, then names the likely cause." },
+  "esg": { "title": "ESG Report", "subtitle": "What was repaired, how much methane was cut, and where crews need to check next." }
 }

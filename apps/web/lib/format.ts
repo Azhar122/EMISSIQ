@@ -32,7 +32,7 @@ export function fmtDuration(seconds: number | null | undefined): string {
 
 export function fmtTime(iso: string | null | undefined, locale = "en-US"): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  return new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 }
 
 export function fmtDateTime(iso: string | null | undefined, locale = "en-US"): string {
